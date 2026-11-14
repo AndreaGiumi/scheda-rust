@@ -37,10 +37,6 @@ impl Editor {
         !self.passato.is_empty()
     }
 
-    pub fn puo_ripetere(&self) -> bool {
-        !self.futuro.is_empty()
-    }
-
     /// Registra lo stato attuale nella cronologia. `campo` vuoto = modifica strutturale (sempre un passo a sé).
     /// Restituisce vero se qualcosa è cambiato.
     pub fn registra(&mut self, campo: &str, ora: Instant) -> bool {
@@ -223,7 +219,8 @@ mod tests {
         e.ripeti();
         e.ripeti();
         assert_eq!(e.scheda.cliente, "ABC");
-        assert!(!e.puo_ripetere());
+        e.ripeti(); // niente da ripetere: resta com'è
+        assert_eq!(e.scheda.cliente, "ABC");
     }
 
     #[test]
@@ -239,9 +236,10 @@ mod tests {
         let mut e = editor();
         e.aggiungi_riga(0).unwrap();
         e.annulla();
-        assert!(e.puo_ripetere());
         e.aggiungi_giorno().unwrap();
-        assert!(!e.puo_ripetere());
+        e.ripeti(); // la riga annullata non deve tornare
+        assert_eq!(e.scheda.giorni[0].righe.len(), 6);
+        assert_eq!(e.scheda.giorni.len(), 2);
     }
 
     #[test]

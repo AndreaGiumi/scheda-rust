@@ -853,66 +853,79 @@ impl App {
         let mut eventi = Vec::new();
         tasti_suggerimenti(ui.ctx(), ed, self.sug.as_mut(), &self.catalogo, &mut eventi);
 
-        ui.horizontal_wrapped(|ui| {
-            if ui
-                .add_enabled(ed.puo_annullare(), egui::Button::new("Annulla"))
-                .on_hover_text("Ctrl+Z fuori dai campi di testo")
-                .clicked()
-            {
-                eventi.push(Evento::Annulla);
-            }
-            if ui
-                .add_enabled(ed.puo_ripetere(), egui::Button::new("Ripeti"))
-                .on_hover_text("Ctrl+Y fuori dai campi di testo")
-                .clicked()
-            {
-                eventi.push(Evento::Ripeti);
-            }
-            ui.separator();
-            if ui.button("+ Allenamento").clicked() {
-                eventi.push(Evento::AggiungiGiorno);
-            }
-            if ui
-                .button("+ Riga a tutti")
-                .on_hover_text("Aggiunge una riga in ogni allenamento")
-                .clicked()
-            {
-                eventi.push(Evento::AggiungiRigaATutti);
-            }
-            ui.separator();
-            if ui.button("Duplica").clicked() {
-                eventi.push(Evento::Duplica);
-            }
-            if ui
-                .button(RichText::new("Elimina scheda").color(ROSSO))
-                .clicked()
-            {
-                eventi.push(Evento::EliminaScheda);
-            }
-            if ui
-                .add(
-                    egui::Button::new(RichText::new("Scarica PDF").strong().color(Color32::WHITE))
-                        .fill(NAVY),
-                )
-                .clicked()
-            {
-                eventi.push(Evento::ScaricaPdf);
-            }
-            if let Some((t, err)) = &self.stato_salvataggio {
-                ui.label(
-                    RichText::new(t)
-                        .small()
-                        .color(if *err { ROSSO } else { Color32::GRAY }),
-                );
-            }
-        });
+        let alto = egui::vec2(0.0, 30.0);
+        // Le due metà sono closure separate: la destra raccoglie i suoi eventi a parte
+        let mut eventi_destra = Vec::new();
+        egui::Sides::new().height(34.0).show(
+            ui,
+            |ui| {
+                if ui
+                    .add(egui::Button::new("+ Allenamento").min_size(alto))
+                    .clicked()
+                {
+                    eventi.push(Evento::AggiungiGiorno);
+                }
+                if ui
+                    .add(egui::Button::new("+ Riga a tutti").min_size(alto))
+                    .on_hover_text("Aggiunge una riga in fondo a ogni allenamento")
+                    .clicked()
+                {
+                    eventi.push(Evento::AggiungiRigaATutti);
+                }
+                ui.separator();
+                if ui
+                    .add_enabled(
+                        ed.puo_annullare(),
+                        egui::Button::new("Annulla modifica").min_size(alto),
+                    )
+                    .on_hover_text("Torna indietro di un passo (Ctrl+Z fuori dai campi di testo)")
+                    .clicked()
+                {
+                    eventi.push(Evento::Annulla);
+                }
+            },
+            |ui| {
+                // Da destra: l'azione principale per prima, quelle secondarie e distruttive nel menu
+                if ui
+                    .add(
+                        egui::Button::new(
+                            RichText::new("Scarica PDF").strong().color(Color32::WHITE),
+                        )
+                        .fill(NAVY)
+                        .min_size(alto),
+                    )
+                    .clicked()
+                {
+                    eventi_destra.push(Evento::ScaricaPdf);
+                }
+                ui.menu_button("Altro", |ui| {
+                    if ui.button("Duplica scheda").clicked() {
+                        eventi_destra.push(Evento::Duplica);
+                    }
+                    ui.separator();
+                    if ui
+                        .button(RichText::new("Elimina scheda...").color(ROSSO))
+                        .clicked()
+                    {
+                        eventi_destra.push(Evento::EliminaScheda);
+                    }
+                });
+            },
+        );
+        eventi.append(&mut eventi_destra);
         ui.separator();
 
         let mut ancora = None;
         egui::ScrollArea::vertical()
             .auto_shrink(false)
             .show(ui, |ui| {
-                ancora = disegna_scheda(ui, ed, self.sug.as_ref(), &mut eventi);
+                ancora = disegna_scheda(
+                    ui,
+                    ed,
+                    self.sug.as_ref(),
+                    self.stato_salvataggio.as_ref(),
+                    &mut eventi,
+                );
             });
 
         let ctx = ui.ctx().clone();
@@ -1195,6 +1208,7 @@ fn disegna_scheda(
     ui: &mut egui::Ui,
     ed: &mut Editor,
     sug: Option<&Suggerimenti>,
+    stato_salvataggio: Option<&(String, bool)>,
     eventi: &mut Vec<Evento>,
 ) -> Option<egui::Rect> {
     let sid = ed.scheda.id.clone();
@@ -1220,6 +1234,12 @@ fn disegna_scheda(
         if r.changed() {
             normalizza_campo(&mut ed.scheda.cliente, false);
             eventi.push(Evento::Cambiato("cliente".into()));
+        }
+        if let Some((testo, errore)) = stato_salvataggio {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let colore = if *errore { ROSSO } else { Color32::GRAY };
+                ui.add(egui::Label::new(RichText::new(testo).small().color(colore)).truncate());
+            });
         }
     });
     ui.add_space(8.0);

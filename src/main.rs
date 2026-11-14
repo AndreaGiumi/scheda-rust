@@ -41,7 +41,7 @@ fn main() {
                 height: 64,
             })
             .with_inner_size([1280.0, 820.0])
-            .with_min_inner_size([760.0, 480.0]),
+            .with_min_inner_size([960.0, 520.0]),
         ..Default::default()
     };
     if let Err(e) = eframe::run_native(
