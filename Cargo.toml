@@ -1,0 +1,22 @@
+[package]
+name = "schede-relax-fitness"
+version = "3.0.0"
+edition = "2024"
+rust-version = "1.95"
+publish = false
+
+# Versioni fissate: aggiornarle di proposito, dopo averne verificato le note di rilascio.
+[dependencies]
+eframe = { version = "=0.37.0", default-features = false, features = ["accesskit", "clipboard", "default_fonts", "wgpu"] }
+lopdf = { version = "=0.46.0", default-features = false }
+serde = { version = "=1.0.229", features = ["derive"] }
+serde_json = "=1.0.154"
+rfd = { version = "=0.17.2", default-features = false }
+chrono = { version = "=0.4.45", default-features = false, features = ["clock", "std"] }
+getrandom = "=0.4.3"
+unicode-normalization = "=0.1.26"
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true
