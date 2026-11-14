@@ -130,13 +130,18 @@ impl Editor {
         });
     }
 
-    pub fn sposta_riga(&mut self, gi: usize, ri: usize, su: bool) {
+    /// Sposta la riga `da` al punto di inserimento `verso`, contato sulle righe attuali:
+    /// 0 = prima della prima riga, `n` = dopo l'ultima (come la linea mostrata durante il trascinamento).
+    pub fn sposta_riga(&mut self, gi: usize, da: usize, verso: usize) {
         let n = self.scheda.giorni[gi].righe.len();
-        if (su && ri == 0) || (!su && ri + 1 >= n) {
+        if da >= n || verso > n || verso == da || verso == da + 1 {
             return;
         }
-        let altra = if su { ri - 1 } else { ri + 1 };
-        self.strutturale(|s| s.giorni[gi].righe.swap(ri, altra));
+        let arrivo = if verso > da { verso - 1 } else { verso };
+        self.strutturale(|s| {
+            let riga = s.giorni[gi].righe.remove(da);
+            s.giorni[gi].righe.insert(arrivo, riga);
+        });
     }
 
     pub fn sposta_giorno(&mut self, gi: usize, su: bool) {
@@ -257,15 +262,51 @@ mod tests {
         assert_eq!(n, MAX_PASSI);
     }
 
+    fn nomi(e: &Editor) -> String {
+        e.scheda.giorni[0]
+            .righe
+            .iter()
+            .map(|r| r.esercizio.as_str())
+            .collect::<Vec<_>>()
+            .join("")
+    }
+
+    #[test]
+    fn trascinamento_delle_righe() {
+        let mut e = editor();
+        for (i, r) in e.scheda.giorni[0].righe.iter_mut().enumerate() {
+            r.esercizio = ["A", "B", "C", "D", "E", "F"][i].into();
+        }
+        e.registra("", Instant::now());
+        e.sposta_riga(0, 0, 6); // in fondo
+        assert_eq!(nomi(&e), "BCDEFA");
+        e.sposta_riga(0, 5, 0); // in cima
+        assert_eq!(nomi(&e), "ABCDEF");
+        e.sposta_riga(0, 4, 1); // verso l'alto, in mezzo
+        assert_eq!(nomi(&e), "AEBCDF");
+        // Rilasciata sopra o subito sotto sé stessa, o fuori dai limiti: non cambia niente
+        for verso in [1, 2, 7] {
+            e.sposta_riga(0, 1, verso);
+            assert_eq!(nomi(&e), "AEBCDF");
+        }
+        e.sposta_riga(0, 9, 0);
+        assert_eq!(nomi(&e), "AEBCDF");
+        e.annulla();
+        assert_eq!(
+            nomi(&e),
+            "ABCDEF",
+            "ogni spostamento è un passo di annullamento"
+        );
+    }
+
     #[test]
     fn righe_e_giorni() {
         let mut e = editor();
         assert_eq!(e.aggiungi_riga(0).unwrap(), 6);
         e.scheda.giorni[0].righe[0].esercizio = "PRIMA".into();
         e.registra("x", Instant::now());
-        e.sposta_riga(0, 0, false);
+        e.sposta_riga(0, 0, 2); // tra la seconda e la terza riga
         assert_eq!(e.scheda.giorni[0].righe[1].esercizio, "PRIMA");
-        e.sposta_riga(0, 6, false); // ultima: non si muove
         e.elimina_riga(0, 1);
         assert_eq!(e.scheda.giorni[0].righe.len(), 6);
         assert!(e.elimina_giorno(0).unwrap_err().contains("almeno un"));

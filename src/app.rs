@@ -80,6 +80,12 @@ struct DialogoEsercizi {
     errore: Option<String>,
 }
 
+/// Dato del trascinamento di una riga: giorno e posizione di partenza.
+struct RigaTrascinata {
+    g: usize,
+    r: usize,
+}
+
 /// Quello che l'utente ha fatto mentre si disegnava l'editor: si applica dopo, a disegno finito.
 enum Evento {
     Cambiato(String),
@@ -89,7 +95,8 @@ enum Evento {
     AggiungiRigaATutti,
     AggiungiRiga(usize),
     EliminaRiga(usize, usize),
-    SpostaRiga(usize, usize, bool),
+    /// Giorno, riga trascinata, punto di inserimento.
+    SpostaRiga(usize, usize, usize),
     SpostaGiorno(usize, bool),
     EliminaGiorno(usize),
     Duplica,
@@ -595,7 +602,7 @@ impl App {
                 }
                 ed.elimina_riga(g, r);
             }
-            Evento::SpostaRiga(g, r, su) => ed.sposta_riga(g, r, su),
+            Evento::SpostaRiga(g, da, verso) => ed.sposta_riga(g, da, verso),
             Evento::SpostaGiorno(g, su) => ed.sposta_giorno(g, su),
             Evento::EliminaGiorno(g) => {
                 let giorno = &ed.scheda.giorni[g];
@@ -926,6 +933,7 @@ impl App {
                     self.stato_salvataggio.as_ref(),
                     &mut eventi,
                 );
+                scorri_durante_trascinamento(ui);
             });
 
         let ctx = ui.ctx().clone();
@@ -1203,6 +1211,89 @@ fn tasti_suggerimenti(
     }
 }
 
+/// Numero della riga con una maniglia (sei puntini) da afferrare per trascinarla.
+fn maniglia_riga(ui: &mut egui::Ui, numero: usize) -> egui::Response {
+    let (rect, r) = ui.allocate_exact_size(egui::vec2(40.0, 24.0), egui::Sense::drag());
+    let colore = if r.hovered() || r.dragged() {
+        NAVY
+    } else {
+        Color32::from_gray(160)
+    };
+    let p = ui.painter();
+    for riga in 0..3 {
+        for col in 0..2 {
+            let c = egui::pos2(
+                rect.left() + 5.0 + col as f32 * 5.0,
+                rect.center().y - 5.0 + riga as f32 * 5.0,
+            );
+            p.circle_filled(c, 1.5, colore);
+        }
+    }
+    p.text(
+        egui::pos2(rect.left() + 17.0, rect.center().y),
+        egui::Align2::LEFT_CENTER,
+        format!("{numero}."),
+        egui::FontId::proportional(14.0),
+        ui.visuals().strong_text_color(),
+    );
+    r.on_hover_text("Trascina per spostare la riga")
+}
+
+/// Durante il trascinamento di una riga di questo giorno: evidenzia la riga di partenza, mostra dove
+/// verrà inserita e, al rilascio, restituisce lo spostamento.
+fn rilascio_riga(ui: &egui::Ui, gi: usize, rettangoli: &[egui::Rect]) -> Option<Evento> {
+    let dato = egui::DragAndDrop::payload::<RigaTrascinata>(ui.ctx())?;
+    if dato.g != gi || rettangoli.is_empty() {
+        return None;
+    }
+    ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+    if let Some(origine) = rettangoli.get(dato.r) {
+        ui.painter()
+            .rect_filled(*origine, 4.0, NAVY.gamma_multiply(0.12));
+    }
+    let tutta = rettangoli.iter().fold(rettangoli[0], |a, b| a.union(*b));
+    let zona = tutta.expand2(egui::vec2(0.0, 14.0));
+    let pos = ui
+        .ctx()
+        .pointer_interact_pos()
+        .filter(|p| zona.contains(*p))?;
+    let n = rettangoli.len();
+    let verso = rettangoli.iter().filter(|r| r.center().y < pos.y).count();
+    let y = match verso {
+        0 => rettangoli[0].top(),
+        v if v == n => rettangoli[n - 1].bottom(),
+        v => (rettangoli[v - 1].bottom() + rettangoli[v].top()) / 2.0,
+    };
+    ui.painter()
+        .hline(tutta.x_range(), y, egui::Stroke::new(2.5, NAVY));
+    if ui.input(|i| i.pointer.any_released()) {
+        egui::DragAndDrop::clear_payload(ui.ctx());
+        return Some(Evento::SpostaRiga(gi, dato.r, verso));
+    }
+    None
+}
+
+/// Trascinando una riga vicino al bordo alto o basso dell'area visibile, la scheda scorre.
+fn scorri_durante_trascinamento(ui: &egui::Ui) {
+    if !egui::DragAndDrop::has_payload_of_type::<RigaTrascinata>(ui.ctx()) {
+        return;
+    }
+    let Some(pos) = ui.ctx().pointer_interact_pos() else {
+        return;
+    };
+    let visibile = ui.clip_rect();
+    const BORDO: f32 = 40.0;
+    let delta = if pos.y < visibile.top() + BORDO {
+        10.0
+    } else if pos.y > visibile.bottom() - BORDO {
+        -10.0
+    } else {
+        return;
+    };
+    ui.scroll_with_delta_animation(egui::vec2(0.0, delta), egui::style::ScrollAnimation::none());
+    ui.ctx().request_repaint();
+}
+
 /// Disegna il foglio della scheda. Restituisce la posizione della cella a cui sono agganciati i suggerimenti.
 fn disegna_scheda(
     ui: &mut egui::Ui,
@@ -1290,12 +1381,12 @@ fn disegna_scheda(
                 });
             });
 
-        let larghezza = ui.available_width() - 30.0 - 110.0 - 5.0 * ui.spacing().item_spacing.x;
+        let larghezza = ui.available_width() - 40.0 - 30.0 - 5.0 * ui.spacing().item_spacing.x;
         let larghezze: Vec<f32> = COLONNE
             .iter()
             .map(|c| (larghezza * c.2).max(60.0))
             .collect();
-        let n_righe = giorno.righe.len();
+        let mut rettangoli: Vec<egui::Rect> = Vec::with_capacity(giorno.righe.len());
         egui::Grid::new(("giorno", sid.as_str(), gi))
             .striped(true)
             .num_columns(6)
@@ -1312,7 +1403,9 @@ fn disegna_scheda(
                 ui.end_row();
 
                 for (ri, riga) in giorno.righe.iter_mut().enumerate() {
-                    ui.label(RichText::new(format!("{}.", ri + 1)).strong());
+                    let maniglia = maniglia_riga(ui, ri + 1);
+                    maniglia.dnd_set_drag_payload(RigaTrascinata { g: gi, r: ri });
+                    let mut rect_riga = maniglia.rect;
                     for (ci, w) in larghezze.iter().enumerate() {
                         let id = id_cella(&sid, gi, ri, ci);
                         let testo = cella(riga, ci);
@@ -1324,6 +1417,7 @@ fn disegna_scheda(
                                 .char_limit(MAX_TESTO)
                                 .return_key(None::<KeyboardShortcut>),
                         );
+                        rect_riga = rect_riga.union(r.rect);
                         if r.changed() {
                             normalizza_campo(testo, false);
                             eventi.push(Evento::Cambiato(format!("{}:{gi}:{ri}", COLONNE[ci].0)));
@@ -1346,32 +1440,19 @@ fn disegna_scheda(
                             eventi.push(Evento::Invio(gi, ri, ci));
                         }
                     }
-                    ui.horizontal(|ui| {
-                        if ui
-                            .add_enabled(ri > 0, egui::Button::new("⬆").small())
-                            .on_hover_text("Sposta su")
-                            .clicked()
-                        {
-                            eventi.push(Evento::SpostaRiga(gi, ri, true));
-                        }
-                        if ui
-                            .add_enabled(ri + 1 < n_righe, egui::Button::new("⬇").small())
-                            .on_hover_text("Sposta giù")
-                            .clicked()
-                        {
-                            eventi.push(Evento::SpostaRiga(gi, ri, false));
-                        }
-                        if ui
-                            .add(egui::Button::new(RichText::new("✖").color(ROSSO)).small())
-                            .on_hover_text("Elimina riga")
-                            .clicked()
-                        {
-                            eventi.push(Evento::EliminaRiga(gi, ri));
-                        }
-                    });
+                    let elimina = ui
+                        .add(egui::Button::new(RichText::new("✖").color(ROSSO)).small())
+                        .on_hover_text("Elimina riga");
+                    if elimina.clicked() {
+                        eventi.push(Evento::EliminaRiga(gi, ri));
+                    }
+                    rettangoli.push(rect_riga.union(elimina.rect));
                     ui.end_row();
                 }
             });
+        if let Some(spostamento) = rilascio_riga(ui, gi, &rettangoli) {
+            eventi.push(spostamento);
+        }
         if ui.button("+ Aggiungi riga").clicked() {
             eventi.push(Evento::AggiungiRiga(gi));
         }
