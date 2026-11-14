@@ -92,13 +92,13 @@ fn larghezza(s: &str, f: Font, size: f32) -> f32 {
 
 const SIZE: f32 = 10.0;
 
-fn a_capo(s: &str, f: Font, max_w: f32) -> Vec<String> {
+fn a_capo(s: &str, f: Font, size: f32, max_w: f32) -> Vec<String> {
     let mut righe = Vec::new();
     for para in visibile(s).split('\n') {
         let mut cur = String::new();
         for parola in para.split(' ') {
             let mut parola: Vec<char> = parola.chars().collect();
-            let w = |cs: &[char]| larghezza(&cs.iter().collect::<String>(), f, SIZE);
+            let w = |cs: &[char]| larghezza(&cs.iter().collect::<String>(), f, size);
             while parola.len() > 1 && w(&parola) > max_w {
                 let mut cut = parola.len() - 1;
                 while cut > 1 && w(&parola[..cut]) > max_w {
@@ -116,7 +116,7 @@ fn a_capo(s: &str, f: Font, max_w: f32) -> Vec<String> {
             } else {
                 format!("{cur} {parola}")
             };
-            if !cur.is_empty() && larghezza(&prova, f, SIZE) > max_w {
+            if !cur.is_empty() && larghezza(&prova, f, size) > max_w {
                 righe.push(std::mem::replace(&mut cur, parola));
             } else {
                 cur = prova;
@@ -127,58 +127,64 @@ fn a_capo(s: &str, f: Font, max_w: f32) -> Vec<String> {
     righe
 }
 
-// ---- Impaginazione ----
+// ---- Impaginazione: stile sobrio, solo linee sottili e testo allineato a sinistra ----
 
 const PAGE_W: f32 = 595.28;
 const PAGE_H: f32 = 841.89;
-const MARGIN: f32 = 28.0;
-const TOP: f32 = 34.0;
-const FOOTER_H: f32 = 24.0;
-const LH: f32 = 12.5;
-const PADX: f32 = 5.0;
-const PADY: f32 = 6.0;
-const MIN_ROW: f32 = 26.0;
-const BAR_H: f32 = 26.0;
-const HEAD_H: f32 = 20.0;
-const GAP: f32 = 14.0;
-const OBS_LH: f32 = 24.0;
-const LIMIT: f32 = PAGE_H - FOOTER_H - 14.0;
+const MARGIN: f32 = 36.0;
+const TOP: f32 = 36.0;
+/// Il contenuto si ferma qui: sotto c'è il piè di pagina.
+const LIMIT: f32 = PAGE_H - 46.0;
 const CONTENT_W: f32 = PAGE_W - 2.0 * MARGIN;
+const LH: f32 = 12.0;
+const PADX: f32 = 4.0;
+const PADY: f32 = 4.0;
+const MIN_ROW: f32 = 20.0;
+const TITOLO_H: f32 = 18.0;
+const TESTATA_H: f32 = 14.0;
+const VUOTO_H: f32 = 16.0;
+const GAP: f32 = 18.0;
+const NOTE_LH: f32 = 13.0;
 
 type Rgb = (f32, f32, f32);
 const NAVY: Rgb = (0.07, 0.23, 0.44);
-const RED: Rgb = (0.93, 0.11, 0.14);
-const GRID: Rgb = (0.6, 0.65, 0.71);
-const HEAD: Rgb = (0.96, 0.36, 0.36);
-const BAND: Rgb = (0.96, 0.97, 0.98);
-const WHITE: Rgb = (1.0, 1.0, 1.0);
-const INK: Rgb = (0.06, 0.17, 0.31);
+const INK: Rgb = (0.13, 0.13, 0.15);
+const GRIGIO: Rgb = (0.42, 0.45, 0.5);
+const LINEA: Rgb = (0.82, 0.84, 0.87);
 
 struct Col {
     label: &'static str,
     w: f32,
 }
 
-/// Larghezze delle colonne: numero, esercizio, serie, peso, note (quest'ultima prende il resto).
+/// Colonne: numero, esercizio, serie, peso, note (quest'ultima prende il resto).
 const COLS: [Col; 5] = [
-    Col { label: "", w: 24.0 },
+    Col {
+        label: "#",
+        w: 22.0,
+    },
     Col {
         label: "ESERCIZIO",
-        w: 188.0,
+        w: 190.0,
     },
     Col {
         label: "SERIE",
-        w: 70.0,
+        w: 62.0,
     },
     Col {
         label: "PESO",
-        w: 76.0,
+        w: 66.0,
     },
     Col {
         label: "NOTE",
-        w: CONTENT_W - 24.0 - 188.0 - 70.0 - 76.0,
+        w: CONTENT_W - 22.0 - 190.0 - 62.0 - 66.0,
     },
 ];
+
+/// Nel PDF si stampano solo le righe con del testo: quelle vuote restano solo nei dati incorporati.
+fn righe_stampate(righe: &[Riga]) -> Vec<&Riga> {
+    righe.iter().filter(|r| r.ha_testo()).collect()
+}
 
 fn celle(r: &Riga) -> [&str; 4] {
     [&r.esercizio, &r.serie, &r.peso, &r.note]
@@ -193,7 +199,7 @@ fn layout_riga(r: &Riga) -> Layout {
     let celle: Vec<Vec<String>> = celle(r)
         .iter()
         .zip(&COLS[1..])
-        .map(|(t, c)| a_capo(t, Font::Regolare, c.w - 2.0 * PADX))
+        .map(|(t, c)| a_capo(t, Font::Regolare, SIZE, c.w - 2.0 * PADX))
         .collect();
     let n = celle.iter().map(Vec::len).max().unwrap_or(1) as f32;
     Layout {
@@ -220,6 +226,11 @@ fn centrato(s: &str, x0: f32, w: f32, f: Font, size: f32) -> f32 {
     x0 + (w - larghezza(s, f, size)) / 2.0
 }
 
+/// Ascissa per allineare a destra il testo che finisce in `x1`.
+fn a_destra(s: &str, x1: f32, f: Font, size: f32) -> f32 {
+    x1 - larghezza(s, f, size)
+}
+
 struct Pagine {
     pagine: Vec<String>,
     y: f32,
@@ -233,18 +244,12 @@ impl Pagine {
     fn ops(&mut self) -> &mut String {
         self.pagine.last_mut().expect("almeno una pagina")
     }
-    fn rect(&mut self, x: f32, top: f32, w: f32, h: f32, (r, g, b): Rgb) {
-        let _ = writeln!(
-            self.ops(),
-            "{r} {g} {b} rg {x:.2} {:.2} {w:.2} {h:.2} re f",
-            PAGE_H - top - h
-        );
-    }
-    fn hline(&mut self, x1: f32, x2: f32, top: f32, (r, g, b): Rgb) {
+    fn hline(&mut self, top: f32, spessore: f32, (r, g, b): Rgb) {
         let y = PAGE_H - top;
         let _ = writeln!(
             self.ops(),
-            "{r} {g} {b} RG 0.6 w {x1:.2} {y:.2} m {x2:.2} {y:.2} l S"
+            "{r} {g} {b} RG {spessore} w {MARGIN:.2} {y:.2} m {:.2} {y:.2} l S",
+            MARGIN + CONTENT_W
         );
     }
     fn text(&mut self, s: &str, x: f32, base_top: f32, f: Font, size: f32, (r, g, b): Rgb) {
@@ -256,67 +261,221 @@ impl Pagine {
             hex_winansi(s)
         );
     }
-    fn barra_giorno(&mut self, titolo: &str) {
-        self.rect(MARGIN, self.y, CONTENT_W, BAR_H, NAVY);
-        self.text(
-            &format!("ALLENAMENTO: {}", visibile(titolo)),
-            MARGIN + 10.0,
-            self.y + 17.0,
-            Font::Grassetto,
-            13.0,
-            WHITE,
-        );
-        self.y += BAR_H;
+
+    /// Va a pagina nuova se `h` non ci sta più in questa.
+    fn spazio(&mut self, h: f32) {
+        if self.y + h > LIMIT {
+            self.nuova();
+        }
     }
-    fn intestazione(&mut self) {
-        self.rect(MARGIN, self.y, CONTENT_W, HEAD_H, HEAD);
+
+    fn intestazione(&mut self, s: &Scheda) {
+        let destra = MARGIN + CONTENT_W;
+        self.text(
+            "RELAX FITNESS",
+            MARGIN,
+            self.y + 16.0,
+            Font::Grassetto,
+            16.0,
+            NAVY,
+        );
+        self.text(
+            "ASD Relax Fitness 2.0",
+            MARGIN,
+            self.y + 30.0,
+            Font::Regolare,
+            9.0,
+            GRIGIO,
+        );
+        let titolo = "SCHEDA DI ALLENAMENTO";
+        self.text(
+            titolo,
+            a_destra(titolo, destra, Font::Grassetto, 10.0),
+            self.y + 15.0,
+            Font::Grassetto,
+            10.0,
+            INK,
+        );
+        if let Some(d) = parse_iso(&s.modificata) {
+            let data = format!("Data: {}", data_locale(d));
+            self.text(
+                &data,
+                a_destra(&data, destra, Font::Regolare, 9.0),
+                self.y + 30.0,
+                Font::Regolare,
+                9.0,
+                GRIGIO,
+            );
+        }
+        self.y += 40.0;
+        self.hline(self.y, 1.2, NAVY);
+        self.y += 8.0;
+
+        let cliente = if s.cliente.is_empty() {
+            "-"
+        } else {
+            &s.cliente
+        };
+        let etichetta = "CLIENTE";
+        let x = MARGIN + larghezza(etichetta, Font::Regolare, 9.0) + 8.0;
+        let righe = a_capo(cliente, Font::Grassetto, 13.0, MARGIN + CONTENT_W - x);
+        self.text(
+            etichetta,
+            MARGIN,
+            self.y + 13.0,
+            Font::Regolare,
+            9.0,
+            GRIGIO,
+        );
+        for (i, r) in righe.iter().enumerate() {
+            self.text(
+                r,
+                x,
+                self.y + 13.0 + i as f32 * 16.0,
+                Font::Grassetto,
+                13.0,
+                INK,
+            );
+        }
+        self.y += 16.0 * righe.len() as f32 + 14.0;
+    }
+
+    fn titolo_giorno(&mut self, titolo: &str) {
+        self.text(
+            &visibile(titolo),
+            MARGIN,
+            self.y + 12.0,
+            Font::Grassetto,
+            12.0,
+            NAVY,
+        );
+        self.y += TITOLO_H;
+    }
+    fn testata(&mut self) {
         let mut x = MARGIN;
         for c in &COLS {
-            if !c.label.is_empty() {
-                self.text(
-                    c.label,
-                    centrato(c.label, x, c.w, Font::Grassetto, 10.0),
-                    self.y + 14.0,
-                    Font::Grassetto,
-                    10.0,
-                    INK,
-                );
-            }
+            self.text(
+                c.label,
+                x + PADX,
+                self.y + 9.0,
+                Font::Grassetto,
+                8.0,
+                GRIGIO,
+            );
             x += c.w;
         }
-        self.y += HEAD_H;
+        self.y += TESTATA_H;
+        self.hline(self.y, 0.8, GRIGIO);
     }
-    fn riga(&mut self, i: usize, lay: &Layout) {
-        if i % 2 == 1 {
-            self.rect(MARGIN, self.y, CONTENT_W, lay.h, BAND);
-        }
-        let numero = vec![format!("{}.", i + 1)];
-        let mut x = MARGIN;
-        for (ci, c) in COLS.iter().enumerate() {
-            let (righe, f) = if ci == 0 {
-                (&numero, Font::Grassetto)
-            } else {
-                (&lay.celle[ci - 1], Font::Regolare)
-            };
-            let top = self.y + (lay.h - righe.len() as f32 * LH) / 2.0 + LH - 3.0;
+    fn riga(&mut self, n: usize, lay: &Layout, ultima: bool) {
+        let base = self.y + PADY + 9.0;
+        let numero = n.to_string();
+        self.text(&numero, MARGIN + PADX, base, Font::Regolare, SIZE, GRIGIO);
+        let mut x = MARGIN + COLS[0].w;
+        for (c, righe) in COLS[1..].iter().zip(&lay.celle) {
             for (li, ln) in righe.iter().enumerate() {
                 self.text(
                     ln,
-                    centrato(ln, x, c.w, f, SIZE),
-                    top + li as f32 * LH,
-                    f,
+                    x + PADX,
+                    base + li as f32 * LH,
+                    Font::Regolare,
                     SIZE,
                     INK,
                 );
             }
             x += c.w;
         }
-        self.hline(MARGIN, MARGIN + CONTENT_W, self.y + lay.h, GRID);
         self.y += lay.h;
+        if ultima {
+            self.hline(self.y, 0.8, GRIGIO);
+        } else {
+            self.hline(self.y, 0.4, LINEA);
+        }
     }
-    fn titolo_osservazioni(&mut self, s: &str) {
-        self.text(s, MARGIN, self.y + 14.0, Font::Grassetto, 14.0, NAVY);
-        self.y += 24.0;
+
+    fn giorno(&mut self, indice: usize, nome: &str, righe: &[Riga]) {
+        let titolo = if nome.trim().is_empty() {
+            format!("ALLENAMENTO {}", indice + 1)
+        } else {
+            nome.to_string()
+        };
+        let layouts: Vec<Layout> = righe_stampate(righe).into_iter().map(layout_riga).collect();
+        let corpo: f32 = if layouts.is_empty() {
+            VUOTO_H
+        } else {
+            layouts.iter().map(|l| l.h).sum()
+        };
+        let intero = TITOLO_H + TESTATA_H + corpo;
+        // Un allenamento che sta in una pagina non si spezza; uno più lungo comincia dove c'è posto
+        if intero <= LIMIT - TOP {
+            self.spazio(intero);
+        } else {
+            self.spazio(TITOLO_H + TESTATA_H + layouts.first().map_or(VUOTO_H, |l| l.h));
+        }
+        self.titolo_giorno(&titolo);
+        if layouts.is_empty() {
+            self.text(
+                "Nessun esercizio",
+                MARGIN + PADX,
+                self.y + 11.0,
+                Font::Regolare,
+                9.0,
+                GRIGIO,
+            );
+            self.y += VUOTO_H;
+            return;
+        }
+        self.testata();
+        let n = layouts.len();
+        for (i, lay) in layouts.iter().enumerate() {
+            if self.y + lay.h > LIMIT {
+                self.nuova();
+                self.titolo_giorno(&format!("{titolo} (segue)"));
+                self.testata();
+            }
+            self.riga(i + 1, lay, i + 1 == n);
+        }
+    }
+
+    fn note(&mut self, testo: &str) {
+        let righe = a_capo(testo, Font::Regolare, SIZE, CONTENT_W);
+        let intero = TITOLO_H + righe.len() as f32 * NOTE_LH;
+        self.spazio(if intero <= LIMIT - TOP {
+            intero
+        } else {
+            TITOLO_H + NOTE_LH
+        });
+        self.titolo_giorno("NOTE");
+        for r in righe {
+            if self.y + NOTE_LH > LIMIT {
+                self.nuova();
+                self.titolo_giorno("NOTE (segue)");
+            }
+            self.text(&r, MARGIN, self.y + 10.0, Font::Regolare, SIZE, INK);
+            self.y += NOTE_LH;
+        }
+    }
+
+    fn pie_di_pagina(&mut self, numero: usize, totale: usize) {
+        let top = PAGE_H - 30.0;
+        self.hline(top, 0.4, LINEA);
+        self.text(
+            GYM_LINE,
+            centrato(GYM_LINE, 0.0, PAGE_W, Font::Regolare, 8.0),
+            top + 14.0,
+            Font::Regolare,
+            8.0,
+            GRIGIO,
+        );
+        let pn = format!("{numero}/{totale}");
+        self.text(
+            &pn,
+            a_destra(&pn, MARGIN + CONTENT_W, Font::Regolare, 8.0),
+            top + 14.0,
+            Font::Regolare,
+            8.0,
+            GRIGIO,
+        );
     }
 }
 
@@ -326,112 +485,22 @@ fn impagina(s: &Scheda) -> Vec<String> {
         y: 0.0,
     };
     p.nuova();
-    p.text(
-        "SCHEDA DI ALLENAMENTO",
-        MARGIN,
-        p.y + 16.0,
-        Font::Grassetto,
-        18.0,
-        NAVY,
-    );
-    let cliente = if s.cliente.is_empty() {
-        "-"
-    } else {
-        &s.cliente
-    };
-    p.text(
-        &visibile(&format!("Cliente: {cliente}")),
-        MARGIN,
-        p.y + 36.0,
-        Font::Grassetto,
-        12.0,
-        INK,
-    );
-    if let Some(d) = parse_iso(&s.modificata) {
-        let data = data_locale(d);
-        p.text(
-            &data,
-            PAGE_W - MARGIN - larghezza(&data, Font::Regolare, 11.0),
-            p.y + 36.0,
-            Font::Regolare,
-            11.0,
-            INK,
-        );
+    p.intestazione(s);
+    for (i, g) in s.giorni.iter().enumerate() {
+        if i > 0 {
+            p.y += GAP;
+        }
+        p.giorno(i, &g.nome, &g.righe);
     }
-    p.y += 52.0;
-
-    for g in &s.giorni {
-        let layouts: Vec<Layout> = g.righe.iter().map(layout_riga).collect();
-        let prima = layouts.first().map_or(0.0, |l| l.h);
-        if p.y + BAR_H + HEAD_H + prima > LIMIT {
-            p.nuova();
-        }
-        p.barra_giorno(&g.nome);
-        p.intestazione();
-        for (i, lay) in layouts.iter().enumerate() {
-            if p.y + lay.h > LIMIT {
-                p.nuova();
-                p.barra_giorno(&format!("{} (segue)", g.nome));
-                p.intestazione();
-            }
-            p.riga(i, lay);
-        }
+    if !s.osservazioni.trim().is_empty() {
         p.y += GAP;
-    }
-
-    if p.y + 24.0 + OBS_LH * 3.0 > LIMIT {
-        p.nuova();
-    }
-    p.titolo_osservazioni("NOTE / OSSERVAZIONI:");
-    let oss = if s.osservazioni.is_empty() {
-        Vec::new()
-    } else {
-        a_capo(&s.osservazioni, Font::Regolare, CONTENT_W - 4.0)
-    };
-    let n = oss
-        .len()
-        .max(((6.0 * OBS_LH).min(LIMIT - p.y) / OBS_LH).floor().max(0.0) as usize);
-    for li in 0..n {
-        if p.y + OBS_LH > LIMIT {
-            p.nuova();
-            p.titolo_osservazioni("NOTE / OSSERVAZIONI (segue):");
-        }
-        if let Some(t) = oss.get(li) {
-            p.text(
-                t,
-                MARGIN + 2.0,
-                p.y + OBS_LH - 7.0,
-                Font::Regolare,
-                SIZE,
-                INK,
-            );
-        }
-        p.hline(MARGIN, MARGIN + CONTENT_W, p.y + OBS_LH, GRID);
-        p.y += OBS_LH;
+        p.note(&s.osservazioni);
     }
 
     let totale = p.pagine.len();
-    let piede_top = PAGE_H - FOOTER_H + 15.0;
     for i in 0..totale {
         p.pagine.swap(i, totale - 1); // le funzioni di disegno scrivono sull'ultima pagina
-        p.rect(0.0, PAGE_H - FOOTER_H, PAGE_W, FOOTER_H, RED);
-        p.text(
-            GYM_LINE,
-            centrato(GYM_LINE, 0.0, PAGE_W, Font::Grassetto, 9.0),
-            piede_top,
-            Font::Grassetto,
-            9.0,
-            WHITE,
-        );
-        let pn = format!("{}/{}", i + 1, totale);
-        p.text(
-            &pn,
-            PAGE_W - MARGIN - larghezza(&pn, Font::Grassetto, 9.0),
-            piede_top,
-            Font::Grassetto,
-            9.0,
-            WHITE,
-        );
+        p.pie_di_pagina(i + 1, totale);
         p.pagine.swap(i, totale - 1);
     }
     p.pagine
@@ -748,7 +817,8 @@ mod tests {
         assert_eq!(letta.osservazioni, s.osservazioni);
         assert_eq!(letta.giorni, s.giorni);
         assert_eq!(letta.modificata, s.modificata);
-        assert!(pagine(&bytes) >= 3, "pagine: {}", pagine(&bytes));
+        // 40 righe con note lunghe non stanno in una pagina
+        assert!(pagine(&bytes) >= 2, "pagine: {}", pagine(&bytes));
     }
 
     #[test]
@@ -898,9 +968,53 @@ mod tests {
     }
 
     #[test]
+    fn righe_vuote_non_stampate_ma_conservate() {
+        let mut s = Scheda::nuova(); // 6 righe vuote
+        s.giorni[0].righe[2].esercizio = "SQUAT".into();
+        assert_eq!(righe_stampate(&s.giorni[0].righe).len(), 1);
+        let letta = leggi_pdf(&crea_pdf(&s).unwrap()).unwrap();
+        assert_eq!(
+            letta.giorni[0].righe.len(),
+            6,
+            "le righe vuote restano nei dati"
+        );
+    }
+
+    #[test]
+    fn allenamento_corto_non_si_spezza_tra_due_pagine() {
+        let r = |e: &str| Riga {
+            esercizio: e.into(),
+            serie: "3X10".into(),
+            peso: String::new(),
+            note: String::new(),
+        };
+        let mut s = Scheda::nuova();
+        // Il primo allenamento riempie quasi tutta la prima pagina
+        s.giorni = vec![
+            Giorno {
+                nome: "PRIMO".into(),
+                righe: (0..24).map(|i| r(&format!("ESERCIZIO {i}"))).collect(),
+            },
+            Giorno {
+                nome: "SECONDO".into(),
+                righe: (0..10).map(|i| r(&format!("ALTRO {i}"))).collect(),
+            },
+        ];
+        let pagine = impagina(&s);
+        assert_eq!(pagine.len(), 2);
+        let titolo = hex_winansi("SECONDO");
+        let ultima = hex_winansi("ALTRO 9");
+        assert!(
+            !pagine[0].contains(&titolo) && !pagine[0].contains(&ultima),
+            "il secondo allenamento comincia in prima pagina"
+        );
+        assert!(pagine[1].contains(&titolo) && pagine[1].contains(&ultima));
+    }
+
+    #[test]
     fn a_capo_parole_lunghe_e_testo_vuoto() {
-        assert_eq!(a_capo("", Font::Regolare, 100.0), vec![String::new()]);
-        let righe = a_capo(&"W".repeat(50), Font::Regolare, 100.0);
+        assert_eq!(a_capo("", Font::Regolare, SIZE, 100.0), vec![String::new()]);
+        let righe = a_capo(&"W".repeat(50), Font::Regolare, SIZE, 100.0);
         assert!(righe.len() > 1);
         assert!(
             righe
