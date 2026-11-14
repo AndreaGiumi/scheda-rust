@@ -34,6 +34,12 @@ fn main() {
     let opzioni = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title(TITOLO)
+            // Barra del titolo e delle applicazioni. Pixel RGBA 64x64 ricavati da assets/icona.ico.
+            .with_icon(egui::IconData {
+                rgba: include_bytes!("../assets/icona_64.rgba").to_vec(),
+                width: 64,
+                height: 64,
+            })
             .with_inner_size([1280.0, 820.0])
             .with_min_inner_size([760.0, 480.0]),
         ..Default::default()

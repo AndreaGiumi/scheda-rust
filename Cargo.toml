@@ -16,6 +16,10 @@ chrono = { version = "=0.4.45", default-features = false, features = ["clock", "
 getrandom = "=0.4.3"
 unicode-normalization = "=0.1.26"
 
+# Solo in compilazione: inserisce l'icona nell'eseguibile (usa rc.exe di Windows SDK).
+[build-dependencies]
+embed-resource = "=3.0.12"
+
 [profile.release]
 lto = true
 codegen-units = 1
