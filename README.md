@@ -45,6 +45,12 @@ cargo build --release                    # target\release\schede-relax-fitness.e
 
 Le dipendenze sono fissate a versioni esatte in `Cargo.toml`.
 
+L'eseguibile non richiede installazioni sul PC dell'utente:
+
+- il runtime C è incluso nell'eseguibile (`+crt-static` in `.cargo/config.toml`), quindi non serve il Visual C++ Redistributable;
+- l'icona viene inserita da `build.rs` (`embed-resource`, solo in compilazione, usa `rc.exe` dei Build Tools);
+- l'icona della finestra è in `assets/icona_64.rgba`: pixel RGBA 64x64 ricavati da `assets/icona.ico`.
+
 I PDF letti sono dati non attendibili, quindi la lettura ha dei limiti:
 
 - dimensione massima di file, allegato e flussi decompressi;

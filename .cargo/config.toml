@@ -1,0 +1,3 @@
+# Runtime C incluso nell'eseguibile: così non serve il "Visual C++ Redistributable" sul PC dell'utente.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
