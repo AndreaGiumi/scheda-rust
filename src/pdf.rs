@@ -1,6 +1,6 @@
 //! Creazione del PDF della scheda (con i dati incorporati) e lettura dei dati da un PDF.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 use std::sync::OnceLock;
 
@@ -573,11 +573,13 @@ fn decodifica_testo(b: &[u8]) -> String {
     }
 }
 
-/// Cerca `scheda.json` nell'albero dei nomi /EmbeddedFiles (con limite di profondità contro i cicli).
-fn cerca_nell_albero(doc: &Document, nodo: &Dictionary, profondita: u32) -> Option<ObjectId> {
-    if profondita > 32 {
-        return None;
-    }
+/// Cerca `scheda.json` nell'albero dei nomi /EmbeddedFiles. Ogni nodo si visita una volta sola:
+/// un PDF malevolo può far puntare i nodi a sé stessi o agli antenati.
+fn cerca_nell_albero(
+    doc: &Document,
+    nodo: &Dictionary,
+    visti: &mut HashSet<ObjectId>,
+) -> Option<ObjectId> {
     if let Ok(nomi) = nodo.get_deref(b"Names", doc).and_then(Object::as_array) {
         for [chiave, valore] in nomi.as_chunks::<2>().0 {
             let chiave = doc
@@ -593,8 +595,9 @@ fn cerca_nell_albero(doc: &Document, nodo: &Dictionary, profondita: u32) -> Opti
     }
     if let Ok(figli) = nodo.get_deref(b"Kids", doc).and_then(Object::as_array) {
         for figlio in figli {
-            if let Ok((_, Object::Dictionary(d))) = doc.dereference(figlio)
-                && let Some(id) = cerca_nell_albero(doc, d, profondita + 1)
+            if let Ok((Some(id_figlio), Object::Dictionary(d))) = doc.dereference(figlio)
+                && visti.insert(id_figlio)
+                && let Some(id) = cerca_nell_albero(doc, d, visti)
             {
                 return Some(id);
             }
@@ -629,7 +632,7 @@ fn dati_incorporati(bytes: &[u8]) -> Result<Option<Vec<u8>>, String> {
         .and_then(|n| n.as_dict().ok())
         .and_then(|n| n.get_deref(b"EmbeddedFiles", &doc).ok())
         .and_then(|e| e.as_dict().ok());
-    let Some(id) = albero.and_then(|a| cerca_nell_albero(&doc, a, 0)) else {
+    let Some(id) = albero.and_then(|a| cerca_nell_albero(&doc, a, &mut HashSet::new())) else {
         return Ok(None);
     };
     let flusso = doc
@@ -803,7 +806,7 @@ mod tests {
             .unwrap()
             .as_dict()
             .unwrap();
-        cerca_nell_albero(doc, albero, 0).unwrap()
+        cerca_nell_albero(doc, albero, &mut HashSet::new()).unwrap()
     }
 
     #[test]
@@ -843,6 +846,36 @@ mod tests {
             leggi_pdf(b"non sono un pdf")
                 .unwrap_err()
                 .contains("non è un PDF")
+        );
+    }
+
+    #[test]
+    fn albero_dei_nomi_ciclico_non_blocca() {
+        // Un nodo che elenca sé stesso più volte tra i figli: senza tenere traccia dei nodi visitati
+        // la ricerca farebbe 2^profondità visite e l'app resterebbe bloccata.
+        let mut doc = Document::with_version("1.7");
+        let nodo = doc.new_object_id();
+        doc.objects.insert(
+            nodo,
+            Object::Dictionary(
+                dictionary! { "Kids" => vec![nodo.into(), nodo.into(), nodo.into()] },
+            ),
+        );
+        let pages = doc.add_object(
+            dictionary! { "Type" => "Pages", "Kids" => Vec::<Object>::new(), "Count" => 0 },
+        );
+        let cat = doc.add_object(dictionary! {
+            "Type" => "Catalog", "Pages" => pages, "Names" => dictionary! { "EmbeddedFiles" => nodo },
+        });
+        doc.trailer.set("Root", cat);
+        let mut b = Vec::new();
+        doc.save_to(&mut b).unwrap();
+        let inizio = std::time::Instant::now();
+        assert!(leggi_pdf(&b).unwrap_err().contains("non contiene i dati"));
+        assert!(
+            inizio.elapsed() < std::time::Duration::from_secs(2),
+            "{:?}",
+            inizio.elapsed()
         );
     }
 
